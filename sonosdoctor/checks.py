@@ -297,6 +297,7 @@ def run_checks(snap, previous=None, th=None, known=None):
     # undiscovered bridge (labels lie — applied to topology)
     gw = set((uni.get("gateways") or []))
     uplink_ports = {tuple(x) for x in (uni.get("uplink_ports") or [])}
+    switch_ports = uni.get("switch_ports") or {}
     for mac, node in tree.items():
         if node.get("via") != "sonosnet":
             continue
@@ -306,6 +307,13 @@ def run_checks(snap, previous=None, th=None, known=None):
             continue
         # gateway/uplink attribution is path noise, not a real location
         if u["switch"] in gw or (u["switch"], u.get("sw_port")) in uplink_ports:
+            continue
+        # A port the switch does not have is not a location. Older snapshots
+        # carry no switch_ports map, so an absent/empty entry means "unknown",
+        # never "impossible" - only skip on positive evidence of nonexistence.
+        real_ports = switch_ports.get(u["switch"])
+        if (real_ports and u.get("sw_port") is not None
+                and u["sw_port"] not in real_ports):
             continue
         cur, seen = mac, set()
         while tree.get(cur, {}).get("parent") and cur not in seen:

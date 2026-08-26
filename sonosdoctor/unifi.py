@@ -111,4 +111,15 @@ def controller_context(key, host=None):
     ctx["gateways"] = [d.get("name") for d in dev
                        if d.get("type") in ("udm", "ugw", "uxg")]
     ctx["uplink_ports"] = sorted(list(p) for p in uplink_port_pairs(dev, names))
+    # Every port each switch ACTUALLY has. The controller sometimes attributes a
+    # MAC to a sw_port that does not exist on that model - e.g. port 10 on a
+    # US8P60, which has exactly 8. That cannot describe a real edge location,
+    # and it can never match `uplink_ports` either, so without this it slips
+    # past the uplink filter precisely when the data is most obviously wrong.
+    # Name -> sorted port_idx list, JSON-safe for the stored snapshot.
+    ctx["switch_ports"] = {
+        d.get("name"): sorted(pt.get("port_idx")
+                              for pt in (d.get("port_table") or [])
+                              if pt.get("port_idx") is not None)
+        for d in dev if d.get("name") and d.get("port_table")}
     return ctx
