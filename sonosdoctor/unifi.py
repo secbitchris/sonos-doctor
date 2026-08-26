@@ -44,6 +44,28 @@ def is_sonos_oui(mac):
     return bool(mac) and mac.lower()[:8] in SONOS_OUIS
 
 
+def uplink_port_pairs(devices, names):
+    """Every (switch name, port) that carries an inter-switch link — BOTH ends.
+
+    `is_uplink` is set only on the downstream switch's upward-facing port. The
+    port on the upstream switch facing back down is not flagged at all, yet it
+    learns every MAC behind that link. Without the far end, each wireless
+    speaker behind an access switch looks like it was learned somewhere its
+    mesh chain does not explain — 98 of 98 `controller-path-mismatch` findings
+    across 30 consecutive live snapshots were exactly that, all on the two
+    core-switch ports feeding the access switches that host our Boosts.
+    """
+    pairs = {(d.get("name"), p.get("port_idx"))
+             for d in devices for p in (d.get("port_table") or [])
+             if p.get("is_uplink")}
+    for d in devices:
+        up = d.get("uplink") or {}
+        remote = names.get(up.get("uplink_mac"))
+        if remote and up.get("uplink_remote_port") is not None:
+            pairs.add((remote, up["uplink_remote_port"]))
+    return {p for p in pairs if p[0] is not None and p[1] is not None}
+
+
 def controller_context(key, host=None):
     """Client RF/switch data by MAC + the STP root-bridge view from switches."""
     ctx = {"available": False}
@@ -88,7 +110,5 @@ def controller_context(key, host=None):
     # gateway devices and inter-switch uplink ports
     ctx["gateways"] = [d.get("name") for d in dev
                        if d.get("type") in ("udm", "ugw", "uxg")]
-    ctx["uplink_ports"] = [[d.get("name"), p.get("port_idx")]
-                           for d in dev for p in (d.get("port_table") or [])
-                           if p.get("is_uplink")]
+    ctx["uplink_ports"] = sorted(list(p) for p in uplink_port_pairs(dev, names))
     return ctx

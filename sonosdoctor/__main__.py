@@ -3,7 +3,7 @@ import argparse
 import json
 import sys
 
-from . import __version__, checks, snapshot as snapmod, store
+from . import __version__, checks, collect, snapshot as snapmod, store
 
 SEV_ICON = {"crit": "✗ CRIT", "warn": "! WARN", "info": "· info"}
 
@@ -62,20 +62,37 @@ def _parse_ts(ts):
 
 
 def _annotate_phy_rates(snap, previous):
-    """PHY-error counters are cumulative; the per-hour delta is the trend."""
+    """Per-hour PHY-error rate.
+
+    The source field is `PHY errors since last reading/reset` and it RESETS ON
+    READ — it is an interval count, not a running total. Measured over 13 stored
+    snapshots and 30 players: 124 of 360 consecutive pairs DECREASED, which a
+    cumulative counter cannot do.
+
+    So the value already IS the errors accrued since the previous read, and the
+    rate is value / elapsed. The old code computed (p1 - p0) / hours under a
+    "counters are cumulative" comment, guarded by `p1 >= p0` — which merely
+    hid the reset case and silently published a meaningless difference-of-two-
+    interval-counts for the rest.
+
+    Caveat worth keeping: reading is destructive and any other reader of
+    /support/review steals the interval. A hand-run snapshot between two cron
+    runs makes the next rate read low. `phy_err_window_h` is recorded so a
+    reader can tell how long the interval actually was.
+    """
     if not previous:
         return
     t0, t1 = _parse_ts(previous.get("generated", "")), _parse_ts(snap["generated"])
     if not t0 or not t1 or t1 <= t0:
         return
     hours = (t1 - t0).total_seconds() / 3600
-    prev = {(d.get("mac") or "").lower(): d.get("phy_errors")
-            for d in previous.get("devices", [])}
+    if hours <= 0:
+        return
     for d in snap.get("devices", []):
-        p0 = prev.get((d.get("mac") or "").lower())
         p1 = d.get("phy_errors")
-        if p0 is not None and p1 is not None and p1 >= p0:
-            d["phy_err_per_h"] = round((p1 - p0) / hours)
+        if p1 is not None:
+            d["phy_err_per_h"] = round(p1 / hours)
+            d["phy_err_window_h"] = round(hours, 3)
 
 
 def cmd_snapshot(a):
@@ -89,7 +106,8 @@ def cmd_snapshot(a):
     conn = store.open_db(a.db)
     previous = store.previous_snapshot(conn, snap["generated"])
     _annotate_phy_rates(snap, previous)
-    findings = checks.run_checks(snap, previous)
+    findings = checks.run_checks(snap, previous,
+                                 known=store.known_devices(conn))
     if a.dry_run:
         sid = None
     else:
@@ -177,7 +195,8 @@ def cmd_watch(a):
                                          log=lambda m: None)
             previous = store.previous_snapshot(conn, snap["generated"])
             _annotate_phy_rates(snap, previous)
-            findings = checks.run_checks(snap, previous)
+            findings = checks.run_checks(snap, previous,
+                                 known=store.known_devices(conn))
             sid = store.save_snapshot(conn, snap, findings)
             keys = {(f["severity"], f["code"], f["subject"])
                     for f in findings if f["severity"] != "info"}
@@ -215,13 +234,13 @@ def _builtin_smoke():
     failures = []
 
     s = stp.parse_showstp(
-        "br0\n bridge id\t\t9800.38420b000004\n"
-        " designated root\t1000.28704e000001\n"
+        "br0\n bridge id\t\t9800.38420b78f7b4\n"
+        " designated root\t1000.28704edfe37f\n"
         " root port\t\t   2\t\t\tpath cost\t\t 248\n"
         "ath0 (2) - tunnel to AA:BB:CC:DD:EE:FF "
         "(remote STP state = forwarding, direct = 1)\n"
         " port id\t\t8002\t\t\tstate\t\t\tforwarding\n")
-    if s.get("root_mac") != "28:70:4e:00:00:01" or s.get("root_prio") != 4096:
+    if s.get("root_mac") != "28:70:4e:df:e3:7f" or s.get("root_prio") != 4096:
         failures.append("showstp parser")
 
     p = review.parse_review(
@@ -286,7 +305,8 @@ def main(argv=None):
     s.add_argument("--json", action="store_true")
     s.add_argument("--no-unifi", action="store_true")
     s.add_argument("--unifi-host", default=None)
-    s.add_argument("--ping-count", type=int, default=10)
+    s.add_argument("--ping-count", type=int,
+                   default=collect.DEFAULT_PING_COUNT)
     s.add_argument("--discover-timeout", type=float, default=4.0)
     s.add_argument("--sweep", metavar="CIDR", nargs="?", const="auto",
                    default=None,

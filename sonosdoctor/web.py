@@ -1,13 +1,46 @@
 """Web UI — the recreated network matrix + fleet health over stored history.
 
-Stdlib http.server. Read-only over the SQLite history; never probes the
-network itself (snapshots come from the CLI/cron).
+Stdlib http.server. Reads the SQLite history. One endpoint (/api/refresh)
+shells out to the snapshot CLI on demand so the page can be made current
+when someone is actually looking at it; everything else is read-only.
 """
 import json
+import subprocess
+import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 from . import store
+
+# A snapshot probes ~32 players and takes ~16 s. Serialise: two clicks (or a
+# click landing on top of the cron run) must not collect concurrently.
+_refresh_lock = threading.Lock()
+
+
+def run_snapshot(timeout=120):
+    """Collect one snapshot. Returns a dict the UI can render."""
+    if not _refresh_lock.acquire(blocking=False):
+        return {"ok": False, "busy": True,
+                "error": "a collection is already running"}
+    t0 = time.time()
+    try:
+        p = subprocess.run(
+            ["/bin/bash", "-c",
+             ". /etc/sonos-doctor.env 2>/dev/null; cd /opt/sonos-doctor && "
+             "python3 -m sonosdoctor snapshot"],
+            capture_output=True, text=True, timeout=timeout)
+        # snapshot exits 0/1/2 = clean/warn/crit -- all are successful runs
+        return {"ok": p.returncode in (0, 1, 2), "rc": p.returncode,
+                "seconds": round(time.time() - t0, 1),
+                "tail": ((p.stdout or "") + (p.stderr or ""))[-300:]}
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "error": "collection exceeded %ss" % timeout,
+                "seconds": round(time.time() - t0, 1)}
+    except Exception as e:
+        return {"ok": False, "error": str(e)[:200]}
+    finally:
+        _refresh_lock.release()
 
 PAGE = """<!doctype html>
 <html><head><meta charset="utf-8">
@@ -66,6 +99,19 @@ td.num, th.num { text-align:right; font-variant-numeric:tabular-nums; }
 .finding { display:flex; gap:10px; padding:7px 0;
   border-bottom:1px solid var(--grid); align-items:baseline; }
 .finding:last-child { border-bottom:none; }
+/* Provisional: dimmed but NOT hidden. A single-sweep probe failure has produced
+   false criticals here, so first sightings say so — without being suppressed or
+   delayed, which would hide a real outage for a collection interval. */
+.finding.prov { opacity:.72; }
+.finding.prov .subj { font-weight:500; }
+.provtag { display:inline-block; font-size:11px; line-height:1.5; padding:0 6px;
+           border:1px dashed var(--ink-2); border-radius:9px; color:var(--ink-2);
+           vertical-align:1px; cursor:help; }
+.persist { display:inline-block; font-size:11px; line-height:1.5; padding:0 6px;
+           border:1px solid var(--grid); border-radius:9px; color:var(--muted);
+           vertical-align:1px; cursor:help; }
+.persist.chronic { border-color:var(--st-serious); color:var(--st-serious);
+                   font-weight:600; }
 .badge { font-size:11px; font-weight:600; padding:1px 8px; border-radius:9px;
   white-space:nowrap; }
 .b-crit { background:var(--st-crit); color:#fff; }
@@ -96,12 +142,21 @@ select { font:inherit; background:var(--surface-1); color:var(--ink);
   font-size:12.5px; }
 .guide table td { white-space:normal; vertical-align:top; }
 .guide .sev { font-weight:600; white-space:nowrap; }
+.snapbar { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+#refresh { font:inherit; font-size:12px; padding:4px 12px; cursor:pointer;
+  border:1px solid var(--muted); border-radius:4px; background:var(--surface-1);
+  color:var(--ink); }
+#refresh:hover:not(:disabled) { border-color:var(--ink-2); }
+#refresh:disabled { opacity:.55; cursor:progress; }
+#age { font-variant-numeric:tabular-nums; }
 </style></head>
 <body><main>
 <h1>Sonos Doctor</h1>
 <div class="sub" id="meta">loading…</div>
-<div style="margin-top:10px"><label class="sub">snapshot
-<select id="snapsel"></select></label></div>
+<div style="margin-top:10px" class="snapbar"><label class="sub">snapshot
+<select id="snapsel"></select></label>
+<button id="refresh" type="button">Refresh now</button>
+<span class="sub" id="age"></span></div>
 <nav id="tabs"><span class="tab on" data-tab="dash">Dashboard</span><span
  class="tab" data-tab="guide">How to read this</span></nav>
 <div id="tab-dash">
@@ -127,7 +182,15 @@ each speaker's actual STP uplink, with the signal it hears its parent at</span><
 <span class="mesh-only"><b>matrix / mesh tree</b> (which link or parent is to
 blame) → </span><b>fleet</b> (the sick speaker's vitals and history). One
 snapshot is a photo; the trend is the diagnosis — flip the snapshot selector
-or read the timeline before concluding anything.</p></div>
+or read the timeline before concluding anything.</p>
+<p><b>Sort by how long it has been true, not by severity alone.</b> Each
+finding carries how much of the last 24 h it was present:
+<span class="persist chronic">chronic 96%</span> is a standing condition worth
+fixing, <span class="persist">intermittent 10%</span> is weather — a single
+speaker taking its turn. Without this they read identically, and the loud
+intermittent ones crowd out the quiet permanent one. A finding seen in only
+the newest snapshot is tagged <span class="provtag">provisional</span>
+instead.</p></div>
 
 <h2>Sections</h2><div class="card">
 <h3>Snapshot selector</h3>
@@ -170,14 +233,25 @@ recovery) is one problem, not three. Warnings that flap on/off sit at a
 threshold edge — watch, don't chase.</p>
 <h3>Fleet table</h3>
 <p><b>1400</b> — Sonos control port; closed = the app cannot reach it.
-<b>loss / avg / jitter</b> — ping vitals; any loss is worth a look, jitter
-&gt; 30 ms breaks grouped audio, LAN avg should be &lt; 10 ms.
+<b>loss / min / avg / jitter</b> — ping vitals; any loss is worth a look,
+jitter &gt; 30 ms breaks grouped audio, LAN avg should be &lt; 10 ms.
+<b>Read min against avg — that pair is the diagnosis.</b> Every healthy
+speaker here floors at 0.7-1.3 ms. A floor that stays low while avg and
+the peak climb, with no loss, means the link is fine and packets are
+waiting: queueing or airtime, not signal. A floor that RISES is the path
+itself degrading. They need opposite fixes, and avg alone cannot tell
+them apart.
 <b>ANI</b> (0–9) — how hard the radio fights interference; sustained 8–9 =
 hostile RF <i>near that speaker</i> (Boosts/Bridges idle at 9 by design).
 <b>noise</b> — floor in dBm; −95 or lower is healthy, −87 or higher warns.
 <b>PHY err/h</b> — corrupted-frame rate; read it relatively (one speaker at
 3× the fleet lives in a bad RF spot). Dashes appear when snapshots are taken
 too close together (the counter resets on read).
+<b>hops</b> — SonosNet hops to a wired bridge (<code>wired</code> = it is one).
+Only home-theater satellites should read 2. <b>cost</b> — STP path cost of
+that route; <i>higher is not worse on its own</i>. Read both against the
+vitals: bad ping at 1 hop and low cost is <b>not</b> a coverage problem and
+another Boost will not fix it — look at RF or the speaker itself.
 <b>link</b> — the speaker's own connection truth<span class="unifi-only">,
 plus which switch port its traffic enters the LAN on (<code>←</code>)</span>.
 ♪ = its group is playing. <b>jitter history</b> — hover for numbers.</p></div>
@@ -199,7 +273,17 @@ persists, factory reset is next.</td></tr>
 its uplink signal<span class="mesh-only"> in the tree</span> and local RF.</td></tr>
 <tr><td><code>high-jitter</code></td><td class="sev" style="color:var(--st-warn)">warn</td>
 <td>Delay variance &gt; 30 ms — grouped rooms drift/drop. Same
-investigation as loss; jitter usually points at airtime contention.</td></tr>
+investigation as loss; jitter usually points at airtime contention.
+<b>Check <code>min ms</code> before blaming the link</b> — see
+<code>tail-only-latency</code>.</td></tr>
+<tr><td><code>tail-only-latency</code></td><td class="sev" style="color:var(--st-warn)">warn</td>
+<td>The burst reached wire speed AND lost nothing, but its peak was &ge;25x
+the floor. The radio path is healthy; packets are waiting for airtime. Look
+at what else is on the channel, or move SonosNet to another one.
+<b>Do not add another access point on the same channel — it cannot help,
+and one more radio on a contended channel makes it worse.</b> Contrast a
+RISING floor, which is the path itself degrading and needs the opposite
+fix.</td></tr>
 <tr><td><code>stp-root-disagreement</code></td><td class="sev" style="color:var(--st-warn)">warn</td>
 <td>Players name different root bridges — mid-reconvergence snapshot or a
 partitioned mesh. Re-snapshot; persistent disagreement = investigate.</td></tr>
@@ -270,8 +354,19 @@ persists across snapshots, trace the port.</td></tr>
 actually is. Labels lie — verify identity by MAC/OUI, then fix the
 alias.</td></tr>
 <tr><td><code>reboot-detected</code></td><td class="sev">info</td>
-<td>BootSeq incremented — the speaker restarted since the previous
-snapshot. Clusters of reboots = power or overheating.</td></tr>
+<td>BootSeq incremented AND the device corroborated it by going
+unreachable or resetting its uptime. Clusters of reboots = power or
+overheating.</td></tr>
+<tr><td><code>radio-mac-derivation-broken</code></td><td class="sev" style="color:var(--st-warn)">warn</td>
+<td>A player reports a radio MAC that is neither ethernet+1 nor +2, so the
+rule mesh resolution depends on no longer holds on this hardware. Treat every
+<code>unknown-mesh-neighbor</code> finding as unreliable until it is resolved
+&mdash; a mis-resolved radio is reported as somebody else&rsquo;s equipment.</td></tr>
+<tr><td><code>bootseq-advanced</code></td><td class="sev">info</td>
+<td>BootSeq incremented but the speaker never went away and its uptime kept
+climbing — a UPnP re-announce (topology or group change), <b>not</b> a
+reboot. BootSeq alone cannot tell the two apart, so this states only what
+was observed.</td></tr>
 </table></div>
 
 <h2>Healthy baselines</h2><div class="card"><p>
@@ -374,9 +469,27 @@ function render(s) {
     `<span>${l}</span></div>`).join('');
 
   document.getElementById('findings').innerHTML = f.length ? f.map(x =>
-    `<div class="finding"><span class="badge b-${x.severity}">` +
+    `<div class="finding${x.provisional ? ' prov' : ''}">` +
+    `<span class="badge b-${x.severity}">` +
     `${{crit:'✗ critical', warn:'△ warning', info:'ⓘ info'}[x.severity]}</span>` +
     `<span><span class="subj">[${esc(x.code)}] ${esc(x.subject)}</span> ` +
+    // Provisional = seen in THIS snapshot only. Not suppressed and not delayed:
+    // a real problem is visible immediately, with its confidence stated. It
+    // becomes confirmed the moment a second consecutive snapshot agrees.
+    (x.provisional
+      ? `<span class="provtag" title="Seen in this snapshot only. Single-sweep ` +
+        `probe failures have produced false criticals here; confirmed once a ` +
+        `second consecutive snapshot agrees.">provisional</span> `
+      : '') +
+    // How much of the last 24 h has this been present? A standing condition
+    // and a passing blip read identically without it — live 08-13, high-ani
+    // sat at 100% on one speaker and 10% on another, side by side.
+    (x.persistence != null && !x.provisional
+      ? `<span class="persist${x.persistence >= 50 ? ' chronic' : ''}" ` +
+        `title="Present in ${x.persistence}% of the last 24 h of snapshots. ` +
+        `Chronic (≥50%) is a condition to fix; low is weather.">` +
+        `${x.persistence >= 50 ? 'chronic' : 'intermittent'} ${x.persistence}%</span> `
+      : '') +
     `<span class="msg">${esc(x.message)}</span></span></div>`).join('')
     : '<div class="sub">all clear</div>';
 
@@ -468,6 +581,13 @@ function render(s) {
   // ---- fleet table ----
   const rows = devs.map(d => {
     const p = d.ping || {}, u = d.unifi || {};
+    // topology, straight from mesh_tree (same lowercase MAC key as byMac).
+    // depth = SonosNet hops to a wired bridge; cost = STP path cost of that
+    // route. Both were computed every snapshot but never shown, so "is this
+    // speaker far from a Boost?" could not be answered from the page.
+    const t = tree[(d.mac || '').toLowerCase()] || {};
+    const hops = t.via === 'lan' ? 'wired'
+      : (t.depth != null ? t.depth : '—');
     // speaker's own view wins: UniFi marks every Sonos "wired" (mesh MACs
     // are learned on the bridge ports); for wireless, show the bridge port
     let link = d.wired_physical ? 'wired'
@@ -478,20 +598,25 @@ function render(s) {
       `<td>${esc(d.model_number || '')}</td>` +
       `<td>${d.tcp_1400_open === false ? '<b style="color:var(--st-crit)">closed</b>' : 'open'}</td>` +
       `<td class="num">${p.loss_pct ?? '—'}</td>` +
+      `<td class="num">${p.min_ms ?? '—'}</td>` +
       `<td class="num">${p.avg_ms ?? '—'}</td>` +
       `<td class="num">${p.jitter_ms ?? '—'}</td>` +
       `<td class="num">${d.ani ?? '—'}</td>` +
       `<td class="num">${d.noise_floor ?? '—'}</td>` +
       `<td class="num">${d.phy_err_per_h != null ? d.phy_err_per_h.toLocaleString() : '—'}</td>` +
+      `<td class="num">${hops}</td>` +
+      `<td class="num">${t.path_cost != null ? t.path_cost : '—'}</td>` +
       `<td>${esc(link)}${d.playing ? ' ♪' : ''}</td>` +
       `<td><svg class="spark" data-mac="${esc((d.mac || '').toLowerCase())}"` +
       ` width="110" height="26"></svg></td></tr>`;
   }).join('');
   document.getElementById('fleet').innerHTML =
     '<table><tr><th>Room</th><th>IP</th><th>Model</th><th>1400</th>' +
-    '<th class="num">loss %</th><th class="num">avg ms</th>' +
+    '<th class="num">loss %</th><th class="num">min ms</th>' +
+    '<th class="num">avg ms</th>' +
     '<th class="num">jitter</th><th class="num">ANI</th>' +
     '<th class="num">noise</th><th class="num">PHY err/h</th>' +
+    '<th class="num">hops</th><th class="num">cost</th>' +
     '<th>link</th><th>jitter history</th></tr>' +
     rows + '</table>';
 }
@@ -527,11 +652,54 @@ async function boot() {
   const snaps = await (await fetch('/api/snapshots')).json();
   const sel = document.getElementById('snapsel');
   sel.innerHTML = snaps.map(s =>
-    `<option value="${s.id}">#${s.id} · ${esc(s.ts)} · ${s.discovered} players` +
+    `<option value="${s.id}" data-ts="${esc(s.ts)}">#${s.id} · ${esc(s.ts)} · ${s.discovered} players` +
     `${s.crits ? ' · ✗' + s.crits : ''}${s.warns ? ' · △' + s.warns : ''}</option>`
   ).join('');
-  sel.onchange = () => load(sel.value);
+  sel.onchange = () => { load(sel.value); showAge(); };
   load(snaps.length ? snaps[0].id : null);
+  showAge();
+  wireRefresh();
+}
+
+// A snapshot is a photo, not a live feed. Say how old it is, loudly, so
+// nobody reads a stale finding as current state.
+function showAge() {
+  const sel = document.getElementById('snapsel');
+  const el = document.getElementById('age');
+  const o = sel && sel.selectedOptions[0];
+  if (!o || !el) return;
+  const ts = o.getAttribute('data-ts');
+  const t = ts ? new Date(ts).getTime() : NaN;
+  if (!t || isNaN(t)) { el.textContent = ''; return; }
+  const s = Math.max(0, Math.round((Date.now() - t) / 1000));
+  el.textContent = s < 90 ? s + 's old'
+    : (s < 5400 ? Math.round(s / 60) + ' min old'
+                : (s / 3600).toFixed(1) + ' h old');
+  el.style.color = s > 900 ? 'var(--st-crit)'
+    : (s > 360 ? 'var(--st-warn)' : 'var(--muted)');
+}
+setInterval(showAge, 15000);
+
+function wireRefresh() {
+  const b = document.getElementById('refresh');
+  if (!b || b.dataset.wired) return;
+  b.dataset.wired = '1';
+  b.onclick = async () => {
+    b.disabled = true;
+    const label = 'Refresh now';
+    b.textContent = 'collecting…';
+    let r = null;
+    try { r = await (await fetch('/api/refresh')).json(); }
+    catch (e) { r = { ok: false, error: String(e) }; }
+    if (r && r.ok) {
+      await boot();                       // re-reads the selector, loads newest
+      b.textContent = label;
+      b.disabled = false;
+    } else {
+      b.textContent = (r && r.busy) ? 'already running…' : 'failed';
+      setTimeout(() => { b.textContent = label; b.disabled = false; }, 2500);
+    }
+  };
 }
 boot();
 </script></main></body></html>
@@ -575,6 +743,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(store.timeline(conn))
             elif url.path == "/api/history":
                 self._json(store.all_histories(conn))
+            elif url.path == "/api/refresh":
+                self._json(run_snapshot())
             else:
                 self._json({"error": "not found"}, 404)
         finally:

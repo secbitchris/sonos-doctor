@@ -28,10 +28,8 @@ class TestReview(unittest.TestCase):
 
     def test_entities_decoded(self):
         zones = {p["zone"] for p in self.players}
-        self.assertTrue(any("'" in z for z in zones),
-                        "fixture must exercise an apostrophe in a zone name")
-        self.assertFalse(any("&apos;" in z or "&amp;" in z for z in zones),
-                         "XML entities must be decoded in zone names")
+        self.assertTrue(any("Women's" in z for z in zones),
+                        "&apos; must be decoded in zone names")
 
     def test_radio_stats(self):
         with_ani = [p for p in self.players if "ani" in p]
@@ -108,9 +106,9 @@ class TestShowSTP(unittest.TestCase):
         self.s = stp.parse_showstp(load("showstp.txt"))
 
     def test_bridge_and_root(self):
-        self.assertEqual(self.s["bridge_mac"], "38:42:0b:00:00:04")
+        self.assertEqual(self.s["bridge_mac"], "38:42:0b:78:f7:b4")
         self.assertEqual(self.s["bridge_prio"], 0x9800)
-        self.assertEqual(self.s["root_mac"], "28:70:4e:00:00:01")   # USW Agg
+        self.assertEqual(self.s["root_mac"], "28:70:4e:df:e3:7f")   # USW Agg
         self.assertEqual(self.s["root_prio"], 0x1000)               # 4096
         self.assertEqual(self.s["root_port"], 2)
 

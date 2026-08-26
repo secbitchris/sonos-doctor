@@ -1,7 +1,7 @@
 <?xml version="1.0" ?>
 <?xml-stylesheet type="text/xsl" href="/xml/review.xsl"?><ZPSupportInfo><Command cmdline='/usr/sbin/brctl showstp br0'>br0
- bridge id		9800.38420b000004
- designated root	1000.28704e000001
+ bridge id		9800.38420b78f7b4
+ designated root	1000.28704edfe37f
  root port		   2			path cost		 248
  max age		  20.00			bridge max age		   6.00
  hello time		   2.00			bridge hello time	   1.00
@@ -14,176 +14,176 @@
 
 eth0 (1)
  port id		8001			state			disabled
- designated root	8000.38420b000004	path cost		  10
- designated bridge	8000.38420b000004	message age timer	   0.00
+ designated root	8000.38420b78f7b4	path cost		  10
+ designated bridge	8000.38420b78f7b4	message age timer	   0.00
  designated port	8001			forward delay timer	   0.00
  designated cost	   0			hold timer		   0.00
  flags			
 
-ath0 (2) - tunnel to 78:28:CA:00:00:0A (remote STP state = forwarding, direct = 1)
+ath0 (2) - tunnel to 78:28:CA:7A:93:05 (remote STP state = forwarding, direct = 1)
  port id		8002			state			forwarding
- designated root	1000.28704e000001	path cost		 230
- designated bridge	8f00.7828ca000009	message age timer	  17.60
+ designated root	1000.28704edfe37f	path cost		 230
+ designated bridge	8f00.7828ca7a9304	message age timer	  17.60
  designated port	8015			forward delay timer	   0.00
  designated cost	  18			hold timer		   0.00
  flags			
 
-ath0 (3) - tunnel to 94:9F:3E:00:00:0C (remote STP state = forwarding, direct = 3)
+ath0 (3) - tunnel to 94:9F:3E:FF:CE:A1 (remote STP state = forwarding, direct = 3)
  port id		8003			state			blocking
- designated root	1000.28704e000001	path cost		 307
- designated bridge	9800.949f3e00000b	message age timer	  17.60
+ designated root	1000.28704edfe37f	path cost		 307
+ designated bridge	9800.949f3effcea0	message age timer	  17.60
  designated port	800c			forward delay timer	   0.00
  designated cost	 182			hold timer		   0.00
  flags			
 
-ath0 (4) - tunnel to 48:A6:B8:00:00:06 (remote STP state = forwarding, direct = 3)
+ath0 (4) - tunnel to 48:A6:B8:AE:D3:B1 (remote STP state = forwarding, direct = 3)
  port id		8004			state			blocking
- designated root	1000.28704e000001	path cost		 202
- designated bridge	9800.48a6b8000005	message age timer	  16.64
+ designated root	1000.28704edfe37f	path cost		 202
+ designated bridge	9800.48a6b8aed3b0	message age timer	  16.64
  designated port	8012			forward delay timer	   0.00
  designated cost	 239			hold timer		   0.00
  flags			
 
-ath0 (5) - tunnel to 94:9F:3E:00:00:02 (remote STP state = forwarding, direct = 3)
+ath0 (5) - tunnel to 94:9F:3E:82:64:39 (remote STP state = forwarding, direct = 3)
  port id		8005			state			blocking
- designated root	1000.28704e000001	path cost		 235
- designated bridge	9800.949f3e000001	message age timer	  16.63
+ designated root	1000.28704edfe37f	path cost		 235
+ designated bridge	9800.949f3e826438	message age timer	  16.63
  designated port	8012			forward delay timer	   0.00
  designated cost	 234			hold timer		   0.00
  flags			
 
-ath0 (6) - tunnel to 48:A6:B8:00:00:02 (remote STP state = forwarding, direct = 3)
+ath0 (6) - tunnel to 48:A6:B8:A2:2A:2D (remote STP state = forwarding, direct = 3)
  port id		8006			state			blocking
- designated root	1000.28704e000001	path cost		 245
- designated bridge	9800.48a6b8000001	message age timer	  17.60
+ designated root	1000.28704edfe37f	path cost		 245
+ designated bridge	9800.48a6b8a22a2c	message age timer	  17.60
  designated port	8012			forward delay timer	   0.00
  designated cost	 210			hold timer		   0.00
  flags			
 
-ath0 (7) - tunnel to 38:42:0B:00:00:0B (remote STP state = blocking, direct = 3)
+ath0 (7) - tunnel to 38:42:0B:78:F7:E5 (remote STP state = blocking, direct = 3)
  port id		8007			state			forwarding
- designated root	1000.28704e000001	path cost		 207
- designated bridge	9800.38420b000004	message age timer	   0.00
+ designated root	1000.28704edfe37f	path cost		 207
+ designated bridge	9800.38420b78f7b4	message age timer	   0.00
  designated port	8007			forward delay timer	   0.00
  designated cost	 248			hold timer		   0.85
  flags			
 
-ath0 (8) - tunnel to 48:A6:B8:00:00:04 (remote STP state = forwarding, direct = 3)
+ath0 (8) - tunnel to 48:A6:B8:A2:2B:5D (remote STP state = forwarding, direct = 3)
  port id		8008			state			blocking
- designated root	1000.28704e000001	path cost		 240
- designated bridge	9800.48a6b8000003	message age timer	  17.60
+ designated root	1000.28704edfe37f	path cost		 240
+ designated bridge	9800.48a6b8a22b5c	message age timer	  17.60
  designated port	8014			forward delay timer	   0.00
  designated cost	 229			hold timer		   0.00
  flags			
 
-ath0 (9) - tunnel to 38:42:0B:00:00:07 (remote STP state = forwarding, direct = 3)
+ath0 (9) - tunnel to 38:42:0B:78:F7:C7 (remote STP state = forwarding, direct = 3)
  port id		8009			state			blocking
- designated root	1000.28704e000001	path cost		 207
- designated bridge	9800.38420b000006	message age timer	  17.59
+ designated root	1000.28704edfe37f	path cost		 207
+ designated bridge	9800.38420b78f7c6	message age timer	  17.59
  designated port	8011			forward delay timer	   0.00
  designated cost	 168			hold timer		   0.00
  flags			
 
-ath0 (10) - tunnel to 38:42:0B:00:00:03 (remote STP state = blocking, direct = 3)
+ath0 (10) - tunnel to 38:42:0B:78:F7:59 (remote STP state = blocking, direct = 3)
  port id		800a			state			forwarding
- designated root	1000.28704e000001	path cost		 230
- designated bridge	9800.38420b000004	message age timer	   0.00
+ designated root	1000.28704edfe37f	path cost		 230
+ designated bridge	9800.38420b78f7b4	message age timer	   0.00
  designated port	800a			forward delay timer	   0.00
  designated cost	 248			hold timer		   0.85
  flags			
 
-ath0 (11) - tunnel to 94:9F:3E:00:00:0A (remote STP state = blocking, direct = 3)
+ath0 (11) - tunnel to 94:9F:3E:FF:CE:1D (remote STP state = blocking, direct = 3)
  port id		800b			state			forwarding
- designated root	1000.28704e000001	path cost		 311
- designated bridge	9800.38420b000004	message age timer	   0.00
+ designated root	1000.28704edfe37f	path cost		 311
+ designated bridge	9800.38420b78f7b4	message age timer	   0.00
  designated port	800b			forward delay timer	   0.00
  designated cost	 248			hold timer		   0.85
  flags			
 
-ath0 (12) - tunnel to 48:A6:B8:00:00:0A (remote STP state = forwarding, direct = 3)
+ath0 (12) - tunnel to 48:A6:B8:AE:D5:A5 (remote STP state = forwarding, direct = 3)
  port id		800c			state			blocking
- designated root	1000.28704e000001	path cost		 216
- designated bridge	9800.48a6b8000009	message age timer	  16.63
+ designated root	1000.28704edfe37f	path cost		 216
+ designated bridge	9800.48a6b8aed5a4	message age timer	  16.63
  designated port	8010			forward delay timer	   0.00
  designated cost	 244			hold timer		   0.00
  flags			
 
-ath0 (13) - tunnel to 48:A6:B8:00:00:08 (remote STP state = blocking, direct = 3)
+ath0 (13) - tunnel to 48:A6:B8:AE:D5:5B (remote STP state = blocking, direct = 3)
  port id		800d			state			forwarding
- designated root	1000.28704e000001	path cost		 302
- designated bridge	9800.38420b000004	message age timer	   0.00
+ designated root	1000.28704edfe37f	path cost		 302
+ designated bridge	9800.38420b78f7b4	message age timer	   0.00
  designated port	800d			forward delay timer	   0.00
  designated cost	 248			hold timer		   0.85
  flags			
 
-ath0 (14) - tunnel to 38:42:0B:00:00:09 (remote STP state = blocking, direct = 3)
+ath0 (14) - tunnel to 38:42:0B:78:F7:E1 (remote STP state = blocking, direct = 3)
  port id		800e			state			forwarding
- designated root	1000.28704e000001	path cost		 226
- designated bridge	9800.38420b000004	message age timer	   0.00
+ designated root	1000.28704edfe37f	path cost		 226
+ designated bridge	9800.38420b78f7b4	message age timer	   0.00
  designated port	800e			forward delay timer	   0.00
  designated cost	 248			hold timer		   0.85
  flags			
 
-ath0 (15) - tunnel to 78:28:CA:00:00:06 (remote STP state = forwarding, direct = 1)
+ath0 (15) - tunnel to 78:28:CA:76:3D:5B (remote STP state = forwarding, direct = 1)
  port id		800f			state			blocking
- designated root	1000.28704e000001	path cost		 302
- designated bridge	8f00.7828ca000005	message age timer	  16.63
+ designated root	1000.28704edfe37f	path cost		 302
+ designated bridge	8f00.7828ca763d5a	message age timer	  16.63
  designated port	801c			forward delay timer	   0.00
  designated cost	  18			hold timer		   0.00
  flags			
 
-ath0 (16) - tunnel to 94:9F:3E:00:00:04 (remote STP state = forwarding, direct = 3)
+ath0 (16) - tunnel to 94:9F:3E:82:76:DD (remote STP state = forwarding, direct = 3)
  port id		8010			state			blocking
- designated root	1000.28704e000001	path cost		 292
- designated bridge	9800.949f3e000003	message age timer	  16.62
+ designated root	1000.28704edfe37f	path cost		 292
+ designated bridge	9800.949f3e8276dc	message age timer	  16.62
  designated port	801c			forward delay timer	   0.00
  designated cost	 220			hold timer		   0.00
  flags			
 
-ath0 (17) - tunnel to 34:7E:5C:00:00:07 (remote STP state = forwarding, direct = 3)
+ath0 (17) - tunnel to 34:7E:5C:C6:D9:1B (remote STP state = forwarding, direct = 3)
  port id		8011			state			blocking
- designated root	1000.28704e000001	path cost		 283
- designated bridge	9800.347e5c000006	message age timer	  16.63
+ designated root	1000.28704edfe37f	path cost		 283
+ designated bridge	9800.347e5cc6d91a	message age timer	  16.63
  designated port	801b			forward delay timer	   0.00
  designated cost	 196			hold timer		   0.00
  flags			
 
-ath0 (18) - tunnel to 34:7E:5C:00:00:02 (remote STP state = forwarding, direct = 3)
+ath0 (18) - tunnel to 34:7E:5C:9A:07:CE (remote STP state = forwarding, direct = 3)
  port id		8012			state			blocking
- designated root	1000.28704e000001	path cost		 235
- designated bridge	9800.347e5c000001	message age timer	  16.67
+ designated root	1000.28704edfe37f	path cost		 235
+ designated bridge	9800.347e5c9a07cd	message age timer	  16.67
  designated port	801e			forward delay timer	   0.00
  designated cost	 168			hold timer		   0.00
  flags			
 
-ath0 (19) - tunnel to 5C:AA:FD:00:00:02 (remote STP state = forwarding, direct = 0)
+ath0 (19) - tunnel to 5C:AA:FD:5C:3B:99 (remote STP state = forwarding, direct = 0)
  port id		8013			state			blocking
- designated root	1000.28704e000001	path cost		 590
- designated bridge	9800.5caafd000001	message age timer	  16.24
+ designated root	1000.28704edfe37f	path cost		 590
+ designated bridge	9800.5caafd5c3b98	message age timer	  16.24
  designated port	8016			forward delay timer	   0.00
  designated cost	 220			hold timer		   0.00
  flags			
 
-ath0 (20) - tunnel to 78:28:CA:00:00:0C (remote STP state = forwarding, direct = 3)
+ath0 (20) - tunnel to 78:28:CA:A1:62:69 (remote STP state = forwarding, direct = 3)
  port id		8014			state			blocking
- designated root	1000.28704e000001	path cost		 269
- designated bridge	9800.7828ca00000b	message age timer	  16.64
+ designated root	1000.28704edfe37f	path cost		 269
+ designated bridge	9800.7828caa16268	message age timer	  16.64
  designated port	8018			forward delay timer	   0.00
  designated cost	 210			hold timer		   0.00
  flags			
 
-ath0 (21) - tunnel to 78:28:CA:00:00:04 (remote STP state = blocking, direct = 3)
+ath0 (21) - tunnel to 78:28:CA:30:CC:43 (remote STP state = blocking, direct = 3)
  port id		8015			state			forwarding
- designated root	1000.28704e000001	path cost		 273
- designated bridge	9800.38420b000004	message age timer	   0.00
+ designated root	1000.28704edfe37f	path cost		 273
+ designated bridge	9800.38420b78f7b4	message age timer	   0.00
  designated port	8015			forward delay timer	   0.00
  designated cost	 248			hold timer		   0.85
  flags			
 
-ath0 (22) - tunnel to 78:28:CA:00:00:08 (remote STP state = forwarding, direct = 0)
+ath0 (22) - tunnel to 78:28:CA:77:B5:A9 (remote STP state = forwarding, direct = 0)
  port id		8016			state			blocking
- designated root	1000.28704e000001	path cost		 654
- designated bridge	8f00.7828ca000007	message age timer	  16.22
+ designated root	1000.28704edfe37f	path cost		 654
+ designated bridge	8f00.7828ca77b5a8	message age timer	  16.22
  designated port	8018			forward delay timer	   0.00
  designated cost	  18			hold timer		   0.00
  flags			

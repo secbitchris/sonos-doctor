@@ -31,12 +31,32 @@ controller required.
   tunnel (audio actually rides it).
 - **Reachability** — port 1400 closed; in-household but SSDP-silent
   (multicast broken); controller says up but player dead (stale state).
-- **Link quality** — packet loss, jitter > 30 ms, OFDM ANI ≥ 8, noise floor
-  ≥ −87 dBm, SonosNet channel mismatch.
+- **Link quality** — packet loss, jitter > 30 ms, noise floor ≥ −87 dBm,
+  SonosNet channel mismatch.
+- **Tail-only latency** — the burst reached wire speed *and* lost nothing, but
+  its peak was ≥ 25× the floor. The radio path is healthy; packets are waiting
+  for airtime. **Another AP on the same channel cannot fix this**, and a
+  *rising* floor is the opposite failure needing the opposite fix. Read `min`
+  against `avg`: that pair, not `avg` alone, tells a bad link from a bad tail.
+- **High ANI, corroborated** — ANI rises against any traffic a radio must
+  arbitrate around, so a hot ANI on a well-connected node with a pristine noise
+  floor is a *busy* radio, not a victim. Reported only when an elevated noise
+  floor agrees, or the node is not busy yet still pinned.
 - **Labels lie** — controller alias doesn't match the Sonos identity
   (verify by OUI/causality, never by name).
-- **History** — device disappeared vs previous snapshot; reboots detected via
-  BootSeq deltas.
+- **History** — a device that disappears is reported **every snapshot it stays
+  missing**, with duration, not only the one it vanished in. BootSeq advances
+  are reported as `bootseq-advanced` unless uptime went backwards or the player
+  went unreachable; `reboot-detected` means a restart was actually corroborated.
+
+### One condition, one finding
+
+Checks that are duplicates by construction collapse to the more specific
+message, because that is the one carrying an action: `tail-only-latency`
+supersedes `high-jitter`, `link-up-but-dead` supersedes `port-1400-closed`.
+Each still fires alone when its partner does not apply. This is
+de-duplication, never suppression — a real problem stays visible the instant it
+is seen and the page states its confidence.
 
 ## Taking it to another network
 
@@ -54,8 +74,9 @@ the local /24 — and reports the broken multicast as a finding, because that
 IS a diagnosis. Force or widen the sweep with `--sweep [CIDR]`.
 
 Run `python3 -m sonosdoctor selftest` from the source tree to verify a
-checkout (37 tests pinned against a captured 30-device fleet — including
-synthetic recreations of the incidents each check exists for).
+checkout (117 tests pinned against real captured fleet data — including
+synthetic recreations of the incidents each check exists for, and the live
+readings behind the 2026-08-13 alerting-integrity pass).
 
 Packaged builds run a built-in smoke (`selftest` → 4 checks: parsers,
 S1 detection, battery format, root-bridge detector) since the full suite
@@ -69,13 +90,8 @@ identity, ping, topology and checks; mesh sections auto-hide. Battery
 parsing matches the format SoCo verifies against real Move/Roam hardware
 (`<Data name="Level">…`).
 
-Note: `tests/fixtures/` holds anonymised captures from a real 30-device
-household. Room names are invented; MAC addresses keep only their vendor
-OUI, with the device portion renumbered — and everything derived from a
-MAC (serial numbers, `RINCON_` UUIDs, and the EUI-64 IPv6 addresses in
-the `ifconfig` captures) is renumbered to match, so the data stays
-internally consistent. The captures are otherwise untouched and still
-exercise the parsers against real-world output.
+Note: `tests/fixtures/` contains real (scrubbed) captures from the home
+fleet — keep the repo private, or re-scrub before publishing.
 
 ## Use
 
@@ -94,6 +110,18 @@ python3 -m sonosdoctor selftest            # run the bundled test suite (source 
 ```
 
 History lives in SQLite (`~/.sonos-doctor/history.db`, override with `--db`).
+Raw snapshots are zlib-compressed (12.8× measured: 247 KB → 19 KB each), and
+reads fall back to plain JSON so pre-compression rows stay readable. Schema
+changes are applied by `store.migrate()` on open; the device INSERT names its
+columns so appending can never shift them.
+
+Each probe sends **30 pings** (`DEFAULT_PING_COUNT`). At the old 10, two lost
+packets were 20% — the crit threshold — so a critical rested on two ICMP
+packets. Raising the sample count rather than the threshold keeps real loss
+visible while making 20% mean six packets. Costs wall clock: a 30-player
+snapshot takes ~35 s (`max_workers=12`, so three ping batches) against a
+10-minute cron.
+
 The `snapshot` exit code makes cron alerting trivial.
 
 Field-visit extras: multiple households on one LAN are each collected
@@ -115,6 +143,15 @@ sequential colour ramp, forwarding tunnels outlined), the findings list,
 per-player fleet health, and jitter sparklines over stored history. Read-only
 over the DB — it never probes the network itself.
 
+The fleet table carries **min ms** beside avg (the floor is the diagnostic) and
+**hops / cost** from `mesh_tree` — depth to a wired bridge and the STP path cost
+of that route. Bad vitals at 1 hop with a low cost is *not* a coverage problem.
+
+Each finding is tagged with how much of the last 24 h it was present:
+**chronic** (≥ 50%) is a standing condition worth fixing, **intermittent** is
+weather, and a first sighting reads **provisional**. Sort by how long something
+has been true, not by severity alone.
+
 ## Layout
 
 ```
@@ -130,7 +167,3 @@ sonosdoctor/
   store.py       SQLite history + legacy import
   web.py         stdlib web UI
 ```
-
-## License
-
-MIT — see [LICENSE](LICENSE).

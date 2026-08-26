@@ -37,6 +37,7 @@ class TestStore(unittest.TestCase):
 
     def test_roundtrip(self):
         conn = store.open_db(self.db)
+        self.addCleanup(conn.close)
         sid = store.save_snapshot(conn, SNAP, FINDINGS)
         got = store.get_snapshot(conn)
         self.assertEqual(got["_id"], sid)
@@ -50,6 +51,7 @@ class TestStore(unittest.TestCase):
 
     def test_previous_snapshot(self):
         conn = store.open_db(self.db)
+        self.addCleanup(conn.close)
         old = dict(SNAP, generated="2026-08-12T06:00:00-0400")
         store.save_snapshot(conn, old)
         store.save_snapshot(conn, SNAP)
@@ -58,6 +60,7 @@ class TestStore(unittest.TestCase):
 
     def test_history(self):
         conn = store.open_db(self.db)
+        self.addCleanup(conn.close)
         for i, ts in enumerate(["2026-08-12T06:00:00-0400",
                                 "2026-08-12T12:00:00-0400"]):
             s = json.loads(json.dumps(SNAP))
@@ -69,6 +72,7 @@ class TestStore(unittest.TestCase):
 
     def test_prune(self):
         conn = store.open_db(self.db)
+        self.addCleanup(conn.close)
         old = dict(SNAP, generated="2020-01-01T00:00:00-0400")
         store.save_snapshot(conn, old)
         store.save_snapshot(conn, SNAP)
@@ -83,6 +87,7 @@ class TestStore(unittest.TestCase):
 
     def test_legacy_import_dedupes(self):
         conn = store.open_db(self.db)
+        self.addCleanup(conn.close)
         self.assertIsNotNone(store.import_legacy_json(conn, SNAP))
         self.assertIsNone(store.import_legacy_json(conn, SNAP))
         self.assertEqual(len(store.list_snapshots(conn)), 1)

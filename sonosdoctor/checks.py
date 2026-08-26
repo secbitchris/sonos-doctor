@@ -9,13 +9,30 @@ THRESHOLDS = {
     "loss_warn_pct": 0.1,       # any loss is worth a look
     "loss_crit_pct": 20.0,
     "jitter_warn_ms": 30.0,
+    "clean_floor_ms": 5.0,      # every fleet speaker floors at 0.70-1.31 ms;
+                                # a floor this low means the path is fine
+    "tail_ratio": 25,           # max/min. Healthy peers sit at 13-19x median;
+                                # .140 ran 83x median, 438x p90
     "mesh_weak_db": 15,         # signal on a forwarding SonosNet tunnel
     "ani_warn": 9,              # OFDM ANI 0-9; sustained max = interference
     "ani_warn_bridge": 10,      # Boosts/Bridges idle at 8-9 by design (radio
                                 # always busy) — 10 disables the check for them
+    "ani_busy_neighbours": 8,   # ...and so does any node with this many strong
+                                # neighbours. ANI rises against ANY traffic it
+                                # must arbitrate around, not just interference:
+                                # live, ANI ranked by strong-neighbour count
+                                # (12 -> ANI 9, 1 -> ANI 5) while every noise
+                                # floor sat at -95..-107 dBm. Exempt on the
+                                # MEASUREMENT, not the model.
+    "ani_strong_db": 40,        # what counts as a neighbour worth arbitrating
     "noise_floor_warn_dbm": -87,
     "switch_prio_weak": 32768,  # Sonos advertises ~32768 — ties are losable
     "asym_db": 15,              # |A hears B − B hears A| on a tree edge
+    "asym_quiet_floor_db": 45,  # ...but only when the QUIET side is this weak.
+                                # Live: TV Room read 85/70 dB — a 15 dB gap
+                                # between two excellent links is immaterial;
+                                # Dining Room read 49/32, where 32 dB is the
+                                # actual problem.
     "foreign_db": 25,           # unknown radio heard this loud = investigate
 }
 
@@ -24,7 +41,7 @@ def _f(sev, code, subject, message):
     return {"severity": sev, "code": code, "subject": subject, "message": message}
 
 
-def run_checks(snap, previous=None, th=None):
+def run_checks(snap, previous=None, th=None, known=None):
     th = {**THRESHOLDS, **(th or {})}
     F = []
     devices = snap.get("devices", [])
@@ -71,13 +88,31 @@ def run_checks(snap, previous=None, th=None):
                     f"{th['switch_prio_weak']} can lose the root election to a "
                     f"Sonos player (Sonos advertises ~32768)."))
 
+    strong_nbrs = {}
+    for e in snap.get("matrix", []):
+        if (e.get("from_db") or 0) >= th["ani_strong_db"]:
+            k = (e.get("src_mac") or "").lower()
+            strong_nbrs[k] = strong_nbrs.get(k, 0) + 1
+
     # ---- per-device reachability & link quality ----
     for d in devices:
         p = d.get("ping") or {}
+        # ONE condition, ONE finding. link-up-but-dead REQUIRES 1400 closed,
+        # so it is a strict subset of port-1400-closed and fired alongside it
+        # every time (2 of 2 live). Keep the richer message when the
+        # controller corroborates; fall back to the bare one otherwise.
+        _u = d.get("unifi") or {}
         if d.get("tcp_1400_open") is False:
-            F.append(_f("crit", "port-1400-closed", label(d),
-                        "Responds to discovery/ping but port 1400 is closed — "
-                        "the Sonos app cannot control this player."))
+            if _u and (_u.get("uptime") or 0) > 0:
+                F.append(_f("crit", "link-up-but-dead", label(d),
+                            f"Port 1400 is closed, but the controller still "
+                            f"shows the client up (uptime {_u.get('uptime')}s) "
+                            f"— stale controller state or a one-way path. The "
+                            f"Sonos app cannot control this player."))
+            else:
+                F.append(_f("crit", "port-1400-closed", label(d),
+                            "Responds to discovery/ping but port 1400 is closed "
+                            "— the Sonos app cannot control this player."))
         if d.get("ssdp_missing"):
             F.append(_f("warn", "ssdp-missing", label(d),
                         "In the household (per /support/review) but did not answer "
@@ -88,26 +123,62 @@ def run_checks(snap, previous=None, th=None):
             F.append(_f("crit", "packet-loss", label(d), f"{loss}% packet loss."))
         elif loss > th["loss_warn_pct"]:
             F.append(_f("warn", "packet-loss", label(d), f"{loss}% packet loss."))
-        if (p.get("jitter_ms") or 0) > th["jitter_warn_ms"]:
+        # THE FLOOR TELLS YOU WHICH FAILURE THIS IS. A degraded RF link raises
+        # the minimum and drops packets. Queueing does neither: the same burst
+        # still reaches wire speed and everything arrives, just late. Live
+        # 08-13, .140 read min 0.78 / max 943 ms at 0% loss while its signal
+        # (50/50 dB), ANI (6), noise floor (-100 dBm) and drop rate (2.41%,
+        # fleet 1.66-2.53%) were all ordinary — because they WERE ordinary.
+        # Without this the page shows only avg and jitter, which cannot tell a
+        # bad link from a bad tail, and the natural next step is to blame
+        # coverage and add hardware that changes nothing.
+        mn, mx = p.get("min_ms"), p.get("max_ms")
+        if (mn is not None and mx is not None and not loss
+                and mn <= th["clean_floor_ms"]
+                and mx >= mn * th["tail_ratio"]
+                and (p.get("jitter_ms") or 0) > th["jitter_warn_ms"]):
+            F.append(_f("warn", "tail-only-latency", label(d),
+                        f"Tail-only: floor {mn} ms but peak {mx} ms in the same "
+                        f"burst, 0% loss ({mx / mn:.0f}x spread). The link "
+                        f"reaches wire speed and loses nothing — this is "
+                        f"queueing or airtime starvation, NOT signal. Another "
+                        f"access point on the same channel will not fix it; "
+                        f"look at what else is using the air, or move channel."))
+        elif (p.get("jitter_ms") or 0) > th["jitter_warn_ms"]:
+            # generic jitter only when the specific diagnosis did not fire —
+            # tail-only REQUIRES this same threshold, so both fired together
+            # 27 of 27 times live, the specific one carrying the only action
             F.append(_f("warn", "high-jitter", label(d),
                         f"Jitter {p['jitter_ms']} ms (avg {p.get('avg_ms')} ms) — "
                         f"grouped-room audio drops start around here."))
         is_bridge = "boost" in (d.get("model") or "").lower() \
             or "bridge" in (d.get("model") or "").lower()
-        if (d.get("ani") or 0) >= th["ani_warn_bridge" if is_bridge else "ani_warn"]:
+        # A hot ANI on a well-connected node with a pristine noise floor is a
+        # BUSY radio, not a victim. Report it as interference only when
+        # something independent agrees: an elevated floor, or a node that is
+        # NOT busy yet still pinned. Without this the page told a true story
+        # about the number and a false one about the cause, and the cause is
+        # what a reader acts on — it sent a real search for a device that was
+        # never there.
+        nbrs = strong_nbrs.get((d.get("mac") or "").lower())
+        floor_raised = nf_val = d.get("noise_floor")
+        floor_raised = nf_val is not None and nf_val >= th["noise_floor_warn_dbm"]
+        busy = nbrs is not None and nbrs >= th["ani_busy_neighbours"]
+        if (d.get("ani") or 0) >= th["ani_warn_bridge" if is_bridge else "ani_warn"] \
+                and not (busy and not floor_raised):
+            why = (" and the noise floor is raised" if floor_raised
+                   else f" on a node hearing only {nbrs} strong neighbour(s)")
             F.append(_f("warn", "high-ani", label(d),
-                        f"OFDM ANI level {d['ani']}/9 — the radio is fighting "
-                        f"sustained 2.4 GHz interference on ch {d.get('channel')}."))
+                        f"OFDM ANI level {d['ani']}/9{why} — the radio is "
+                        f"fighting 2.4 GHz interference on ch "
+                        f"{d.get('channel')}. (ANI alone tracks how much "
+                        f"traffic a radio arbitrates around; this one is "
+                        f"corroborated.)"))
         nf = d.get("noise_floor")
         if nf is not None and nf >= th["noise_floor_warn_dbm"]:
             F.append(_f("warn", "noise-floor-high", label(d),
                         f"Noise floor {nf} dBm (healthy is <= -90)."))
         u = d.get("unifi") or {}
-        if u and d.get("tcp_1400_open") is False and (u.get("uptime") or 0) > 0:
-            F.append(_f("warn", "link-up-but-dead", label(d),
-                        "Controller shows the client up "
-                        f"(uptime {u.get('uptime')}s) but the player does not "
-                        "answer — stale controller state or a one-way path."))
         if u.get("name") and d.get("room"):
             alias = u["name"].lower()
             if "sonos" not in alias and d["room"].lower()[:6] not in alias:
@@ -185,11 +256,20 @@ def run_checks(snap, previous=None, th=None):
         F.append(_f("warn", "channel-mismatch", "fleet",
                     f"SonosNet players report different channels: "
                     f"{sorted(channels)} — mesh may be split mid-migration."))
+    # Redundant L2 paths through several wired Sonos are FINE while the STP
+    # election is sane — which is why this read chronic 100% in every snapshot
+    # ever taken while being true and harmless every time. A fact that is
+    # always true and always fine is a status line, not a finding. Fire it on
+    # the condition its own message names: when STP is NOT healthy, redundant
+    # paths become the loop risk this tool was built for.
     bridges = snap.get("bridge_points") or {}
-    if len(bridges) > 1:
-        F.append(_f("info", "multiple-bridge-points", f"{len(bridges)} locations",
+    stp_unhealthy = any(f["code"].startswith("stp-root") or
+                        f["code"] == "switch-priority-weak" for f in F)
+    if len(bridges) > 1 and stp_unhealthy:
+        F.append(_f("warn", "multiple-bridge-points", f"{len(bridges)} locations",
                     f"{len(bridges)} wired Sonos bridge the mesh onto the LAN "
-                    f"(redundant paths — healthy ONLY while STP is healthy): "
+                    f"and the spanning-tree election is NOT healthy — these "
+                    f"redundant paths are only safe while it is: "
                     f"{'; '.join(sorted(bridges))}"))
 
     # ---- mesh-tree checks ----
@@ -201,8 +281,10 @@ def run_checks(snap, previous=None, th=None):
         d, pd = by_mac.get(mac), by_mac.get(parent)
         fwd = edge_by_pair.get((mac, parent))
         rev = edge_by_pair.get((parent, mac))
+        # A gap only matters if the quiet direction is ACTUALLY quiet.
         if fwd and rev and fwd["from_db"] and rev["from_db"] and \
-                abs(fwd["from_db"] - rev["from_db"]) >= th["asym_db"]:
+                abs(fwd["from_db"] - rev["from_db"]) >= th["asym_db"] and \
+                min(fwd["from_db"], rev["from_db"]) < th["asym_quiet_floor_db"]:
             F.append(_f("warn", "asymmetric-path",
                         label(d) if d else mac,
                         f"Uplink to {label(pd) if pd else parent} is asymmetric: "
@@ -259,6 +341,29 @@ def run_checks(snap, previous=None, th=None):
                     f"{len(hearers)} player(s) hear it (loudest {loudest} dB); "
                     f"{vendor}. It competes for the same airtime."))
 
+    # Radio MACs are resolved partly by derivation (ethernet + 1 / + 2) so that
+    # an unreachable player is not mistaken for a foreign system. That rule is
+    # re-tested against every probed player each run; if it ever stops holding,
+    # say so loudly — every unknown-mesh-neighbor finding depends on it.
+    rd = snap.get("radio_derivation") or {}
+    for v in rd.get("violations", []):
+        F.append(_f("warn", "radio-mac-derivation-broken", v.get("mac"),
+                    f"{v.get('ip')} reports radio {v.get('radio_mac')}, which is "
+                    f"neither of the derived {', '.join(v.get('expected') or [])}. "
+                    f"Mesh resolution assumes radio = ethernet + 1 (+ 2 for a "
+                    f"second radio); this player breaks it, so foreign-neighbour "
+                    f"findings may be wrong until the rule is revisited."))
+
+    for mac, info in (known or {}).items():
+        if mac in by_mac or not info.get("missing_for"):
+            continue
+        n = info["missing_for"]
+        F.append(_f("warn", "device-missing",
+                    f"{info.get('room')} ({info.get('ip')})",
+                    f"Gone for {n} consecutive snapshot(s) — still not "
+                    f"answering. Reported every snapshot it stays missing, not "
+                    f"only the one it vanished in."))
+
     # ---- history-based checks ----
     if previous:
         prev_by_mac = {(d.get("mac") or "").lower(): d
@@ -266,11 +371,34 @@ def run_checks(snap, previous=None, th=None):
         for mac, pd in prev_by_mac.items():
             d = by_mac.get(mac)
             if d is None:
-                F.append(_f("warn", "device-missing", f"{pd.get('room')} ({pd.get('ip')})",
-                            "Present in the previous snapshot, gone now."))
+                if not (known or {}).get(mac):     # `known` reports it below,
+                    F.append(_f("warn", "device-missing",  # with duration
+                                f"{pd.get('room')} ({pd.get('ip')})",
+                                "Present in the previous snapshot, gone now."))
                 continue
             b0, b1 = pd.get("boot_seq"), d.get("boot_seq")
-            if b0 is not None and b1 is not None and b1 > b0:
+            # BootSeq is UPnP BOOTID.UPNP.ORG. It advances on REBOOT and on
+            # RE-ANNOUNCE (topology/group change), so on its own it cannot tell
+            # you which happened. Both live 08-13 cases were re-announces:
+            # Boost Attic 647->648 and Boost Chris Bed 360->361, each with
+            # uptime climbing straight through (35683 -> 36323 -> 36913 ->
+            # 37514, ~600 s per snapshot) and 0% loss at 0.2 ms RTT on both
+            # sides. Neither ever went away, yet the finding said "rebooted",
+            # and that false cause cost a session chasing "two unexplained
+            # Boost reboots". Claim a reboot only with corroboration: uptime
+            # went BACKWARDS, or the device was unreachable. Otherwise report
+            # what was actually observed.
+            u0 = (pd.get("unifi") or {}).get("uptime")
+            u1 = (d.get("unifi") or {}).get("uptime")
+            rebooted = ((u0 is not None and u1 is not None and u1 < u0)
+                        or d.get("tcp_1400_open") is False)
+            if b0 is not None and b1 is not None and b1 > b0 and not rebooted:
+                F.append(_f("info", "bootseq-advanced", label(d),
+                            f"BootSeq {b0} → {b1} without any sign of a restart "
+                            f"(uptime kept climbing, stayed reachable) — a UPnP "
+                            f"re-announce, typically a topology or group change. "
+                            f"NOT a reboot."))
+            elif b0 is not None and b1 is not None and b1 > b0:
                 F.append(_f("info", "reboot-detected", label(d),
                             f"BootSeq {b0} → {b1} — rebooted "
                             f"{b1 - b0} time(s) since the previous snapshot."))
