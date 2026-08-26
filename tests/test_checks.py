@@ -14,7 +14,7 @@ def base_device(**kw):
          "tcp_1400_open": True,
          "ping": {"loss_pct": 0.0, "avg_ms": 2.0, "jitter_ms": 1.0},
          "channel": 6, "ani": 3, "wifi_mode": "SONOSNET_MODE",
-         "stp": {"root_prio": 0x1000, "root_mac": "28:70:4e:00:00:01",
+         "stp": {"root_prio": 0x1000, "root_mac": "28:70:4e:df:e3:7f",
                  "ports": []}}
     d.update(kw)
     return d
@@ -41,7 +41,7 @@ class TestSTPRoot(unittest.TestCase):
     def test_sonos_as_root_is_critical(self):
         # THE incident: players agree the root bridge is one of their own
         boost = base_device(mac="bb:bb:bb:bb:bb:01", radio_mac="bb:bb:bb:bb:bb:02",
-                            room="Boost Loft", ip="192.168.1.51")
+                            room="Boost Attic", ip="192.168.1.51")
         victim = base_device(
             stp={"root_prio": 0x8000, "root_mac": "bb:bb:bb:bb:bb:01",
                  "ports": []})
@@ -116,7 +116,7 @@ class TestLinkQuality(unittest.TestCase):
         peer = base_device(mac="cc:cc:cc:cc:cc:01", radio_mac="cc:cc:cc:cc:cc:02",
                            ip="192.168.1.53", room="Far Room")
         d = base_device(stp={"root_prio": 0x1000,
-                             "root_mac": "28:70:4e:00:00:01",
+                             "root_mac": "28:70:4e:df:e3:7f",
                              "ports": [{"iface": "ath0", "index": 2,
                                         "tunnel_to": "cc:cc:cc:cc:cc:02",
                                         "state": "forwarding",
@@ -210,14 +210,28 @@ class TestMeshTree(unittest.TestCase):
 
 
 class TestHistory(unittest.TestCase):
-    def test_reboot_and_disappearance(self):
+    def test_bootseq_advance_alone_and_disappearance(self):
+        # UPDATED 2026-08-13. This asserted "reboot-detected" from a BootSeq
+        # advance with NO corroboration — device reachable, no uptime — which
+        # is exactly the over-claim that made the check wrong in production.
+        # Both live cases (Boost Attic 647->648, Boost Chris Bed 360->361) had
+        # uptime climbing straight through and never went unreachable; neither
+        # rebooted. A BootSeq advance of ANY size is a UPnP re-announce until
+        # something independent says otherwise. See test_tail_latency.py.
         prev = snap([base_device(boot_seq=10),
                      base_device(mac="aa:aa:aa:aa:aa:11", ip="192.168.1.52",
                                  room="Gone Room", boot_seq=5)])
         cur = snap([base_device(boot_seq=12)])
         f = checks.run_checks(cur, previous=prev)
-        self.assertIn("reboot-detected", codes(f, "info"))
+        self.assertIn("bootseq-advanced", codes(f, "info"))
+        self.assertNotIn("reboot-detected", codes(f, "info"))
         self.assertIn("device-missing", codes(f, "warn"))
+
+    def test_reboot_when_the_device_actually_went_away(self):
+        prev = snap([base_device(boot_seq=10)])
+        cur = snap([base_device(boot_seq=12, tcp_1400_open=False)])
+        f = checks.run_checks(cur, previous=prev)
+        self.assertIn("reboot-detected", codes(f, "info"))
 
     def test_stable_history_quiet(self):
         prev = snap([base_device(boot_seq=10)])

@@ -6,7 +6,37 @@ from concurrent.futures import ThreadPoolExecutor
 from . import collect, discovery, review, stp, topology, unifi
 
 
-def take_snapshot(ping_count=10, discover_timeout=4.0, use_unifi=True,
+def verify_radio_derivation(devices):
+    """Re-check radio-MAC derivation against every PROBED player.
+
+    The derived map is only trustworthy while `radio = ethernet + 1` (or + 2
+    for a second radio) actually holds. Wherever a probe DID return real radio
+    MACs we have ground truth, so we compare against it every run rather than
+    trusting a rule measured once. A future hardware generation that breaks the
+    rule shows up here instead of silently mis-resolving the mesh.
+
+    → {"checked": n, "ok": n, "violations": [...]}
+    """
+    checked = ok = 0
+    violations = []
+    for d in devices:
+        mac = (d.get("mac") or "").lower()
+        probed = [r.lower() for r in (d.get("radio_macs") or
+                  ([d["radio_mac"]] if d.get("radio_mac") else []))]
+        if not mac or not probed:
+            continue
+        expected = collect.radio_macs_for(mac)
+        for r in probed:
+            checked += 1
+            if r in expected:
+                ok += 1
+            else:
+                violations.append({"ip": d.get("ip"), "mac": mac,
+                                   "radio_mac": r, "expected": expected})
+    return {"checked": checked, "ok": ok, "violations": violations}
+
+
+def take_snapshot(ping_count=collect.DEFAULT_PING_COUNT, discover_timeout=4.0, use_unifi=True,
                   unifi_host=None, sweep_cidr=None, force_sweep=False,
                   log=lambda msg: None):
     snap = {"generated": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
@@ -44,16 +74,28 @@ def take_snapshot(ping_count=10, discover_timeout=4.0, use_unifi=True,
     log("fleet review (/support/review) — one fetch covers a household…")
     by_mac = {d["mac"].lower(): d for d in devices if d.get("mac")}
 
+    by_ip = {d["ip"]: d for d in devices if d.get("ip")}
+
     def merge_review(players):
         for p in players:
             d = by_mac.get((p.get("mac") or "").lower())
+            # A player whose probe failed has no `mac` yet (identity is only
+            # collected when port 1400 answers), so it is absent from by_mac
+            # and used to be appended as a SECOND record for the same speaker.
+            # Fall back to its address before creating anything.
+            if d is None:
+                d = by_ip.get(p.get("ip"))
             if d is None:                      # in household but not discovered
                 d = {"ip": p.get("ip"), "mac": p.get("mac"),
                      "room": p.get("zone"), "tcp_1400_open": None,
                      "ssdp_missing": True, "ping": {}}
                 devices.append(d)
-                if d.get("mac"):
-                    by_mac[d["mac"].lower()] = d
+                if d.get("ip"):
+                    by_ip[d["ip"]] = d
+            if p.get("mac") and not d.get("mac"):
+                d["mac"] = p["mac"].lower()    # identity the probe could not get
+            if d.get("mac"):
+                by_mac[d["mac"].lower()] = d
             for k in ("uid", "series", "channel", "ani", "phy_errors",
                       "noise_floor", "wifi_mode", "connection_type",
                       "swgen", "household"):
@@ -87,10 +129,29 @@ def take_snapshot(ping_count=10, discover_timeout=4.0, use_unifi=True,
     snap["households"] = sorted({d["household"] for d in devices
                                  if d.get("household")})
 
-    radio_to_mac = {rm: d["mac"].lower()
-                    for d in devices if d.get("mac")
-                    for rm in (d.get("radio_macs") or
-                               ([d["radio_mac"]] if d.get("radio_mac") else []))}
+    # Mesh resolution must NOT depend on the per-speaker probe succeeding.
+    # Probed radio MACs are authoritative; for every household member we also
+    # derive its radio MACs from its ethernet MAC, which /support/review gives
+    # us for the whole household after one GET. Without this, a speaker that
+    # missed its probe vanished from the map and then reappeared in its
+    # neighbours' tables as an unknown radio — i.e. reported as somebody
+    # else's Sonos system.
+    radio_to_mac = {}
+    for d in devices:
+        mac = (d.get("mac") or "").lower()
+        if not mac:
+            continue
+        for rm in collect.radio_macs_for(mac):
+            radio_to_mac.setdefault(rm, mac)
+    for d in devices:                          # probed values win on conflict
+        mac = (d.get("mac") or "").lower()
+        if not mac:
+            continue
+        for rm in (d.get("radio_macs") or
+                   ([d["radio_mac"]] if d.get("radio_mac") else [])):
+            radio_to_mac[rm] = mac
+
+    snap["radio_derivation"] = verify_radio_derivation(devices)
     snap["matrix"] = review.build_matrix(fleet, radio_to_mac)
 
     log("zone-group topology…")
